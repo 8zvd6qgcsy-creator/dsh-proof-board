@@ -33,6 +33,12 @@ const I18N = {
     reviseSent: '批注已交给 agent，去对话里接着改',
     reviseCopied: '批注已复制，粘到输入框发给 agent',
     openHint: '在新标签打开',
+    noMatch: '没有匹配的文件',
+    wsLabel: '工作区',
+    kindsLabel: '类型筛选',
+    minutesAgo: (n) => `${n} 分钟前`,
+    hoursAgo: (n) => `${n} 小时前`,
+    daysAgo: (n) => `${n} 天前`,
     error: (m) => `出错了：${m}`,
     noWorkspace: '没有可用的工作区',
   },
@@ -62,14 +68,21 @@ const I18N = {
     reviseSent: 'Notes handed to the agent',
     reviseCopied: 'Notes copied — paste them into the composer',
     openHint: 'Open in a new tab',
+    noMatch: 'No matching files',
+    wsLabel: 'Workspace',
+    kindsLabel: 'Filter by kind',
+    minutesAgo: (n) => `${n}m ago`,
+    hoursAgo: (n) => `${n}h ago`,
+    daysAgo: (n) => `${n}d ago`,
     error: (m) => `Something went wrong: ${m}`,
     noWorkspace: 'No workspace available',
   },
 }
 
-const state = { lang: 'zh', ws: '', kinds: [], noted: false, q: '', data: null, saving: new Map(), focus: null }
+const state = { lang: 'zh', ws: '', kinds: [], noted: false, q: '', data: null, saving: new Map(), saveSeq: new Map(), focus: null }
 const cards = new Map()
 let toastTimer = 0
+let loadSeq = 0
 
 const t = (key, ...args) => {
   const value = I18N[state.lang][key] ?? I18N.zh[key]
@@ -116,9 +129,9 @@ function shortTime(iso) {
   const minute = 60_000
   const hour = 60 * minute
   const day = 24 * hour
-  if (diff < hour) return `${Math.max(1, Math.round(diff / minute))} 分钟前`
-  if (diff < day) return `${Math.round(diff / hour)} 小时前`
-  if (diff < 7 * day) return `${Math.round(diff / day)} 天前`
+  if (diff < hour) return t('minutesAgo', Math.max(1, Math.round(diff / minute)))
+  if (diff < day) return t('hoursAgo', Math.round(diff / hour))
+  if (diff < 7 * day) return t('daysAgo', Math.round(diff / day))
   return `${date.getMonth() + 1}/${date.getDate()}`
 }
 
@@ -126,6 +139,7 @@ function shortTime(iso) {
 
 async function load(options = {}) {
   const grid = document.getElementById('grid')
+  const seq = ++loadSeq
   // 已经有内容时静默刷新：不把台面闪回骨架屏
   if (!state.data || !options.silent) {
     grid.replaceChildren(...Array.from({ length: 8 }, () => el('div', { class: 'skel' })))
@@ -136,13 +150,15 @@ async function load(options = {}) {
     if (state.kinds.length) params.set('kinds', state.kinds.join(','))
     if (state.noted) params.set('noted', '1')
     const response = await fetch(`${BASE}/api/board?${params}`)
-    const data = await response.json()
-    if (!data.ok) throw new Error(data.error || 'load failed')
+    const data = await response.json().catch(() => ({}))
+    if (seq !== loadSeq) return
+    if (!response.ok || !data.ok) throw new Error(data.error || `HTTP ${response.status}`)
     state.data = data
     state.ws = data.ws
     renderShell()
     renderGrid()
   } catch (error) {
+    if (seq !== loadSeq) return
     grid.replaceChildren(el('div', { class: 'empty' }, el('h2', { text: t('error', String(error.message || error)) })))
   }
 }
@@ -204,13 +220,30 @@ function setView(next) {
 // ---------- 卡片 ----------
 
 function notesOf() {
+  if (Array.isArray(state.data?.notedItems)) return state.data.notedItems
   return state.data?.items.filter((item) => item.note) || []
+}
+
+function syncNotedItem(item) {
+  if (!state.data) return
+  if (!Array.isArray(state.data.notedItems)) state.data.notedItems = notesOf().map((entry) => ({ ...entry }))
+  const list = state.data.notedItems
+  const index = list.findIndex((entry) => entry.rel === item.rel)
+  const hasContent = Boolean(item.note && (item.note.verdict || (item.note.text || '').trim()))
+  if (hasContent) {
+    const next = { rel: item.rel, mtime: item.mtime, note: item.note }
+    if (index >= 0) list[index] = next
+    else list.push(next)
+  } else if (index >= 0) {
+    list.splice(index, 1)
+  }
+  state.data.notedCount = list.length
 }
 
 function renderStats() {
   const items = state.data?.items || []
   const boardTotal = state.data?.boardTotal ?? items.length
-  const noted = items.filter((item) => item.note)
+  const noted = notesOf()
   const fix = noted.filter((item) => ['fix', 'todo'].includes(item.note.verdict)).length
   const ok = noted.filter((item) => item.note.verdict === 'ok').length
   const parts = [el('span', { text: t('statsTotal', boardTotal) })]
@@ -234,7 +267,7 @@ function renderGrid() {
   if (!items.length) {
     grid.replaceChildren(
       el('div', { class: 'empty' },
-        el('h2', { text: state.q ? '没有匹配的文件' : t('emptyTitle') }),
+        el('h2', { text: state.q ? t('noMatch') : t('emptyTitle') }),
         el('p', { text: t('emptyBody') }),
       ),
     )
@@ -260,7 +293,9 @@ function placeholder(item) {
 }
 
 function shot(item) {
-  const box = el('div', { class: 'shot', title: t('openHint'), onclick: () => window.open(fileUrl(item), '_blank', 'noopener') })
+  const interactive = item.preview === 'html' || item.preview === 'pdf' || item.preview === 'video'
+  const openInTab = () => window.open(fileUrl(item), '_blank', 'noopener')
+  const box = el('div', { class: 'shot', title: interactive ? undefined : t('openHint'), onclick: interactive ? undefined : openInTab })
   if (item.preview === 'image') {
     const img = el('img', { src: fileUrl(item), alt: item.name, loading: 'lazy' })
     img.addEventListener('error', () => { img.remove(); box.append(placeholder(item)) })
@@ -269,9 +304,8 @@ function shot(item) {
     const frame = el('iframe', {
       src: item.preview === 'pdf' ? `${fileUrl(item)}#view=FitH` : fileUrl(item),
       loading: 'lazy',
-      scrolling: 'no',
       tabindex: '-1',
-      sandbox: 'allow-scripts allow-same-origin allow-forms allow-popups allow-modals',
+      sandbox: item.preview === 'html' ? 'allow-scripts allow-forms allow-popups' : undefined,
     })
     box.append(frame)
   } else if (item.preview === 'render') {
@@ -279,7 +313,7 @@ function shot(item) {
     img.addEventListener('error', () => { img.remove(); box.append(placeholder(item)) })
     box.append(img)
   } else if (item.preview === 'video') {
-    box.append(el('video', { src: fileUrl(item), muted: true, preload: 'metadata' }))
+    box.append(el('video', { src: fileUrl(item), muted: true, controls: true, preload: 'metadata' }))
   } else if (item.preview === 'text') {
     const pre = el('pre', { class: 'snippet', text: '…' })
     box.append(pre)
@@ -290,7 +324,21 @@ function shot(item) {
   } else {
     box.append(placeholder(item))
   }
-  box.append(el('div', { class: 'veil' }), el('span', { class: 'tag', text: t('kinds')[item.kind] || item.kind }))
+  if (!interactive) box.append(el('div', { class: 'veil' }))
+  box.append(
+    el('span', { class: 'tag', text: t('kinds')[item.kind] || item.kind }),
+    el('button', {
+      type: 'button',
+      class: 'open',
+      title: t('openHint'),
+      'aria-label': t('openHint'),
+      text: '↗',
+      onclick: (event) => {
+        event.stopPropagation()
+        openInTab()
+      },
+    }),
+  )
   return box
 }
 
@@ -304,10 +352,13 @@ function card(item) {
     spellcheck: 'false',
   })
   textarea.value = note.text || ''
+  if (note.text) requestAnimationFrame(() => autosize(textarea))
   textarea.addEventListener('input', () => {
     item.note = { ...(item.note || { verdict: '' }), text: textarea.value }
     textarea.classList.toggle('filled', Boolean(textarea.value))
     autosize(textarea)
+    syncNotedItem(item)
+    renderStats()
     schedule(item, { text: textarea.value })
   })
   textarea.addEventListener('focus', () => autosize(textarea))
@@ -326,14 +377,22 @@ function card(item) {
       'aria-pressed': String(note.verdict === verdict),
       text: t(verdict),
       onclick: () => {
+        const pending = state.saving.get(item.rel)
+        if (pending) {
+          clearTimeout(pending.timer)
+          state.saving.delete(item.rel)
+        }
         const next = (item.note?.verdict || '') === verdict ? '' : verdict
         item.note = { ...(item.note || { text: '' }), verdict: next }
         node.dataset.verdict = next || 'none'
         for (const button of node.querySelectorAll('.v')) {
           button.setAttribute('aria-pressed', String(button.dataset.v === next))
         }
+        syncNotedItem(item)
         renderStats()
-        save(item, { verdict: next === '' ? 'clear' : next })
+        const patch = { verdict: next === '' ? 'clear' : next }
+        if (pending && pending.patch.text !== undefined) patch.text = pending.patch.text
+        save(item, patch)
       },
     }),
   )
@@ -369,28 +428,41 @@ function schedule(item, patch) {
     state.saving.delete(item.rel)
     save(item, patch)
   }, 700)
-  state.saving.set(item.rel, { timer, patch })
+  state.saving.set(item.rel, { timer, patch, item })
 }
 
 function flush(item) {
   const pending = state.saving.get(item.rel)
-  if (!pending) return
+  if (!pending) return Promise.resolve()
   clearTimeout(pending.timer)
   state.saving.delete(item.rel)
-  save(item, pending.patch)
+  return save(item, pending.patch)
+}
+
+function flushAll() {
+  const jobs = []
+  for (const [, pending] of [...state.saving.entries()]) {
+    jobs.push(flush(pending.item))
+  }
+  return Promise.all(jobs)
 }
 
 async function save(item, patch) {
+  const seq = (state.saveSeq.get(item.rel) || 0) + 1
+  state.saveSeq.set(item.rel, seq)
   try {
     const response = await fetch(`${BASE}/api/note`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ ws: state.ws, rel: item.rel, ...patch }),
     })
-    const data = await response.json()
-    if (!data.ok) throw new Error(data.error || 'save failed')
-    item.note = data.note
-    renderStats()
+    const data = await response.json().catch(() => ({}))
+    if (!response.ok || !data.ok) throw new Error(data.error || `HTTP ${response.status}`)
+    if (state.saveSeq.get(item.rel) === seq && !state.saving.has(item.rel)) {
+      item.note = data.note
+      syncNotedItem(item)
+      renderStats()
+    }
   } catch (error) {
     toast(t('error', String(error.message || error)), true)
   }
@@ -399,6 +471,7 @@ async function save(item, patch) {
 // ---------- 交接 ----------
 
 async function handoff() {
+  await flushAll()
   const noted = notesOf()
   if (!noted.length) return toast(t('reviseEmpty'), true)
   try {
@@ -407,8 +480,8 @@ async function handoff() {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ ws: state.ws }),
     })
-    const data = await response.json()
-    if (!data.ok) throw new Error(data.error || 'handoff failed')
+    const data = await response.json().catch(() => ({}))
+    if (!response.ok || !data.ok) throw new Error(data.error || `HTTP ${response.status}`)
     toast(t('handoffDone', data.path))
     copy(data.path)
   } catch (error) {
@@ -433,7 +506,8 @@ function composePrompt() {
   return lines.join('\n')
 }
 
-function revise() {
+async function revise() {
+  await flushAll()
   const noted = notesOf()
   if (!noted.length) return toast(t('reviseEmpty'), true)
   const prompt = composePrompt()
@@ -470,8 +544,8 @@ function applyScheme(scheme) {
   document.documentElement.dataset.theme = scheme === 'light' ? 'light' : 'dark'
 }
 
-function applyLang(lang) {
-  if (!I18N[lang] || lang === state.lang) return
+function applyLang(lang, force = false) {
+  if (!I18N[lang] || (!force && lang === state.lang)) return
   state.lang = lang
   document.documentElement.lang = lang
   document.documentElement.dataset.lang = lang
@@ -482,6 +556,14 @@ function applyLang(lang) {
   for (const node of document.querySelectorAll('[data-i18n-ph]')) {
     const key = node.dataset.i18nPh
     if (I18N[lang][key]) node.placeholder = I18N[lang][key]
+  }
+  for (const node of document.querySelectorAll('[data-i18n-label]')) {
+    const key = node.dataset.i18nLabel
+    if (I18N[lang][key]) node.setAttribute('aria-label', I18N[lang][key])
+  }
+  for (const node of document.querySelectorAll('[data-i18n-title]')) {
+    const key = node.dataset.i18nTitle
+    if (I18N[lang][key]) node.title = I18N[lang][key]
   }
   if (state.data) {
     renderShell()
@@ -495,20 +577,21 @@ window.addEventListener('message', (event) => {
   if (!message || typeof message !== 'object') return
   if (message.type === 'proof-board:scheme') applyScheme(message.scheme)
   if (message.type === 'proof-board:locale') applyLang(message.lang === 'en' ? 'en' : 'zh')
+  if (message.type === 'proof-board:start-failed') toast(t('error', String(message.message || 'start failed')), true)
 })
 
 // ---------- 启动 ----------
 
 function boot() {
   const params = new URLSearchParams(location.search)
-  state.lang = params.get('lang') === 'en' ? 'en' : 'zh'
+  const initialLang = params.get('lang') === 'en' ? 'en' : 'zh'
   state.focus = params.get('focus')
   state.ws = params.get('ws') || ''
   // 深链：/proof-board/?kinds=deck&noted=1 直接进筛选后的台面
   state.kinds = (params.get('kinds') || '').split(',').map((k) => k.trim()).filter((k) => KINDS.includes(k))
   state.noted = params.get('noted') === '1'
   applyScheme(window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
-  applyLang(state.lang)
+  applyLang(initialLang, true)
 
   document.getElementById('ws').addEventListener('change', (event) => {
     state.ws = event.target.value
@@ -524,7 +607,7 @@ function boot() {
   document.getElementById('revise').addEventListener('click', revise)
 
   document.addEventListener('keydown', (event) => {
-    if (event.key === '/' && document.activeElement !== search) {
+    if (event.key === '/' && document.activeElement !== search && !document.activeElement?.classList?.contains('note')) {
       event.preventDefault()
       search.focus()
     } else if (event.key === 'Escape' && document.activeElement === search) {
@@ -535,9 +618,10 @@ function boot() {
     }
   })
 
-  // agent 在右边改批注时，用户切回来能看到新的
+  // agent 在右边改批注时，用户切回来能看到新的（正在编辑批注框时不打断输入）
   let lastRefresh = Date.now()
   window.addEventListener('focus', () => {
+    if (document.activeElement?.classList?.contains('note')) return
     if (Date.now() - lastRefresh > 4000) {
       lastRefresh = Date.now()
       load({ silent: true })

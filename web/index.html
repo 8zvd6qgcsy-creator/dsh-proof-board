@@ -17,10 +17,10 @@
       </svg>
       <span class="title" data-i18n="title">审阅台</span>
       <span class="subtitle" data-i18n="subtitle">Proof Board</span>
-      <select id="ws" class="select" aria-label="工作区"></select>
+      <select id="ws" class="select" data-i18n-label="wsLabel" aria-label="工作区"></select>
     </div>
     <div class="controls">
-      <div class="chips" id="kinds" role="group" aria-label="类型筛选"></div>
+      <div class="chips" id="kinds" role="group" data-i18n-label="kindsLabel" aria-label="类型筛选"></div>
       <label class="search">
         <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
           <circle cx="11" cy="11" r="6.5" /><path d="m16 16 4 4" />
@@ -35,7 +35,7 @@
   <footer class="bar">
     <div id="stats" class="stats"></div>
     <div class="actions">
-      <button id="refresh" class="btn ghost" data-i18n="refresh" title="刷新">刷新</button>
+      <button id="refresh" class="btn ghost" data-i18n="refresh" data-i18n-title="refresh" title="刷新">刷新</button>
       <button id="handoff" class="btn ghost" data-i18n="handoff">生成交接清单</button>
       <button id="revise" class="btn primary" data-i18n="revise">把批注交给 agent</button>
     </div>

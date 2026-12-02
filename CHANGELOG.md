@@ -4,6 +4,21 @@
 
 ## [Unreleased]
 
+### 修复
+
+- **HTML / SVG 同源隔离**：为 `/ws/` 提供的 HTML/SVG 增加沙箱与受限 CSP 响应头，并移除卡片预览 `iframe` 的 `allow-same-origin`，防止工作区网页脚本访问宿主来源；允许交互式网页/PDF/视频预览直接在卡片内操作，并在右上角提供独立 `↗` 新标签打开按钮。
+- **路径与越界防护**：`safeFile()` 阻断反斜杠隐藏路径并兼容根目录边界；`itemOf()`、`toRel()` 与 `render()` 统一通过 `realpathSync` 拦截逃逸出工作区的符号链接；`pick(id)` 在显式传入未知工作区时不静默回退到首个工作区。
+- **HTTP 与流式稳定性**：`readJson()` 遇到超限请求体直接返回 `413` 不再挂起并严格校验 `Origin`；`serveFile()` 补充读取流错误处理与 `Range`（`206 Partial Content`）支持以适配视频拖拽；`lib/skills.js` 支持 CRLF frontmatter。
+- **前端语言与交互竞态**：修复 `boot()` 时 `applyLang()` 因相等短路导致 `?lang=en` 静默失效的问题，并补齐时间格式化和无障碍文本的英文翻译；处理 `proof-board:start-failed` 消息；跨类型筛选时保持完整的 `notedItems` 交接与提示词状态；编辑批注时不因窗口 `focus` 刷新丢失输入内容，导出/发送前自动刷新挂起保存，修复结论按钮与防抖输入的竞态。
+
+### 优化
+
+- **消除双重扫盘与大文件预读**：`/api/board` 在未截断时复用 `full` 扫描结果完成类型筛选；`lib/thumbs.js` 在 `readFileSync` 前先检查 `statSync().size`；`writeCachedThumb()` 改为临时文件原子写入；`POST /api/handoff` 后自动失效扫描缓存；复用 `humanSize` 与 `VERDICT_MARK` 减少重复逻辑。
+
+### 测试
+
+- 新增 [extra.test.mjs](test/extra.test.mjs)，覆盖 CRLF skill 解析、符号链接越界、`thumbFor` 大小拦截与并发去重、工具参数校验以及 `/api/board`、`/ws/` CSP、`Range 206`、413 超限等 HTTP 集成路径，总测试数从 15 条增至 21 条。
+
 ## [1.0.1] - 2026-11-25
 
 ### 修复
