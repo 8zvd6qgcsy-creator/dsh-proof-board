@@ -31,6 +31,9 @@ jobs:
           node --check lib/thumbs.js
           node --check lib/skills.js
           node --check web/app.js
+          node --check tools/pack.mjs
+          node --check test/board.test.mjs
+          node --check test/extra.test.mjs
       - name: Manifest and locales
         run: node -e "
           const fs = require('node:fs');
