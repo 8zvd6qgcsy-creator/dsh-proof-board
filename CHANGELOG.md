@@ -1,6 +1,6 @@
 # Changelog
 
-格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
+格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 ## [Unreleased]
 
@@ -14,6 +14,7 @@
 ### 优化
 
 - **消除双重扫盘与大文件预读**：`/api/board` 在未截断时复用 `full` 扫描结果完成类型筛选；`lib/thumbs.js` 在 `readFileSync` 前先检查 `statSync().size`；`writeCachedThumb()` 改为临时文件原子写入；`POST /api/handoff` 后自动失效扫描缓存；复用 `humanSize` 与 `VERDICT_MARK` 减少重复逻辑。
+- **CI 语法检查补全**：更新 `.github/workflows/ci.yml`，将 `tools/pack.mjs`、`test/board.test.mjs` 与 `test/extra.test.mjs` 纳入 `node --check` 语法检查范围。
 
 ### 测试
 
